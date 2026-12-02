@@ -6,15 +6,15 @@ This repo holds docs and scripts for publishing USFS NLCD Tree Canopy Cover to [
 ## Decisions so far
 | Item | Value |
 |---|---|
-| Source service | https://imagery.geoplatform.gov/iipp/rest/services/Vegetation/USFS_EDW_NLCD_TCC_CONUS/ImageServer |
-| Scope | CONUS NLCD only (41 annual rasters, 1985-2025) |
+| Source service | Local machine (official USFS v2025-6 COGs downloaded and stored on machine A) |
+| Scope | CONUS NLCD (41 annual rasters, 1985-2025) plus three smaller regions: HI, SE Alaska, PRVI (file names, year ranges and CRS still to be confirmed, see Open items). One shared canopy rendering for every region (a `render` hint on each item, not a style file: see "Findings from the remaining skills and spec") |
 | Destination | Source Coop org `rcr`, repo `usfs-tcc` (https://source.coop/rcr/usfs-tcc); data under `v2025-6/conus/<year>/<year>.tif`. Catalog title "TCC v2025-6" |
 | Remote | `s3://rcr/usfs-tcc/` via `https://data.source.coop` (catalog root = repo root; confirm, see Open items) |
 | License | CC0-1.0 (user-chosen; https://creativecommons.org/publicdomain/zero/1.0/). The service itself states no license, so record this as a maintainer decision, not an attested claim |
 | Maintainer | Lila Leatherman, lst.leatherman@gmail.com |
 | Logo | Red Castle logo goes on the Source Coop org page only, not in the catalog |
 | Catalog style | Bucket-based, via `portolan-bootstrap` (not git-backed) |
-| Acquisition | Official USFS v2025-6 COGs on **machine A**; A only uploads, following `docs/COMPUTER_A.md`. All other work on **machine B** (see "Data access") |
+| Acquisition | Official USFS v2025-6 COGs on **machine A**. **A runs Portolan and pushes the catalog itself** (path T2b, see "Chosen path"). B prepares a kit and reviews each checkpoint. The kit is scripted for a weak-LLM operator on A (Windows PowerShell). Files on A are one flat folder, with the year in each file name |
 
 ## Findings from the ImageServer (2026-11-04)
 - Mosaic dataset, 1 band, `U8`, 30 m, native service SR EPSG:3857 (WKID 102100), CONUS extent.
@@ -25,7 +25,7 @@ This repo holds docs and scripts for publishing USFS NLCD Tree Canopy Cover to [
 - Not cloud-native files: the service renders images on request (`maxImageWidth` 100000, `maxDownloadImageCount` 20), so pulling 41 full-resolution CONUS years through `exportImage` is impractical and risks resampling artifacts.
 - Discrepancy to resolve: part of the service's item description still says "v2023-5 ... 1985 through 2023" while the main description says v2025-6 / 1985-2025. Confirm against the Raster Gateway before writing any version claim.
 - `portolan extract` supports ArcGIS feature services, WFS and Carto, not ImageServer, so acquisition needs a scripted download.
-- Local tools not yet installed: `uv`, `portolan`, `source-coop`, `rashid`, `gdalinfo` (Node 24 and git are present).
+- Tools on B (2026-12-02): `portolan` 0.9.0, `source-coop`, `rashid`, `aws` and `rio` are installed. `uv` and `gdalinfo` are not (not needed so far).
 
 ## Data access (updated)
 The user holds the COGs locally on machine A (restricted: no real work there) and works on machine B. The dataset is also in the GEE catalog, but not in a public GCS bucket. Options, in order of preference:
@@ -34,73 +34,171 @@ The user holds the COGs locally on machine A (restricted: no real work there) an
 3. **GEE `Export.image.toCloudStorage(fileFormat='COG')`.** Last resort. Resampling, bands and nodata may differ from the official files, and national-scale export is slow. Record the provenance if used.
 4. **ImageServer `exportImage` tiling.** Slow, limited, possible resampling. Avoid.
 
-### Transfer paths from A (pick after sizing)
-| Path | When | Notes |
-|---|---|---|
-| T1. A to B (drive, share or network) | Default. Portolan needs the files on B to run `scan`, `add` and `check` | B uploads afterward with `portolan push` |
-| T2. A uploads straight to Source Coop with `rclone`, `s5cmd` or `aws s3` (**preferred now**: A has outbound access) | Large data, or B lacks disk or bandwidth | A runs one command only. Needs B's temporary credentials. B catalogs with `add-external` (T2a below) |
-| T3. Stage in a bucket we control, then copy from a cloud VM | Very large volume or flaky links | Extra cost and moving parts |
+## Test results: one-year test on 2020 (2026-12-02)
+Run on B against the live remote. Skills used: `portolan-cli`, `sourcecoop`, `portolan-bootstrap` (read in full), plus `portolan <cmd> --help` for flags.
 
-A can make outbound connections, so T2 is now viable. The `sourcecoop` skill supports it in three ways. Items marked "verify" must be checked with `--help` before use, because the skills repo requires that for any command or flag.
+**The 2020 COG (uploaded by A, read over public HTTPS)**
+- Valid COG (`rio cogeo validate`). 512x512 tiles, deflate, overviews 2 to 512, `uint8`, 1 band, 154,180 x 97,279 px, 30 m, 3,652,875,982 bytes.
+- Range requests work (HTTP 206) and CORS is open (`Access-Control-Allow-Origin: *`), so the probes for PORTO-CORE-043 and -045 pass.
+- Nodata is 255. Values seen in the coarsest overview: 0-99, 254, 255. Matches the service's codes. **254 (non-processing area) is not masked as nodata**, so say so in `known_issues` and `AGENTS.md`.
+- CRS is a WGS84-datum Albers Conic Equal Area (parallels 29.5/45.5, center 23N/96W). GDAL does **not** match it to EPSG:5070 (NAD83), so do not label it 5070.
+- No processing is needed on A. The files are already COGs.
 
-**T2a. A uploads, B catalogs with `add-external`.**
-1. A uploads the COGs to the repo prefix with the aws CLI or rclone, using B's temporary credentials (see below).
-2. B registers them with `portolan add-external` (the `portolan-cli` skill lists it as "register remote data without copying it") pointing at the public `https://data.source.coop/rcr/usfs-tcc/v2025-6/conus/...` URLs.
-3. `portolan check` reads remote assets over range requests (use `--data-scope local` or `--no-data` to skip), so B needs no local copy.
-4. `portolan push` then uploads only the catalog files (STAC JSON, `items.parquet`, READMEs, `AGENTS.md`, thumbnails, styles).
+**Credentials**
+- Cached `source-coop` credentials (`eval "$(source-coop creds --format env)"`) can list, write and delete under `s3://rcr/usfs-tcc/`. Closes the old "Credentials scope" item.
+- The `aws` profile `source-coop` does not exist on B. Use the env-var route, or set up the profile (see "Credentials on A").
 
-Verify: that `add-external` accepts a raster, one item per year, `--item-id` and `--datetime`, and writes `data` assets that are relative or absolute as the spec needs. Also verify that the catalog stays conformant when the COGs are a "metadata-only" asset on our own host. The `portolan-bootstrap` skill treats this as a conformant mirror path when the probes show range and CORS support (PORTO-CORE-073).
+**Portolan behavior**
+| Finding | Consequence |
+|---|---|
+| `add-external` registers one collection with one `data` asset. It cannot make one item per year | T2a (A uploads, B catalogs with `add-external`) is **ruled out** |
+| `add` needs the file on disk (checksums, band stats, bbox) | The machine that runs `add` must hold the COGs |
+| `push` decides what to upload from the sha256 values in the remote `versions.json`. Files A put there with `aws s3` have no record | A's direct S3 upload is sent again by `push` (confirmed: 3.4 GB re-uploaded). So A must upload through `push`, not `aws s3` |
+| `push` first copies the existing remote object to `.portolan/push-backup/<id>/...` | The re-upload left a 3.4 GB backup copy in the repo. Expect one per overwritten file and clean up (delete needs approval) |
+| Nested layout `v2025-6/conus/<year>/<year>.tif` is accepted. Portolan writes an intermediate `v2025-6/catalog.json` | Catalog root = repo root. Settles that open item |
+| `PTL-COL-001` (single file wrapped as an item) fires with one year | Expected. Per `portolan-bootstrap` (PORTO-CORE-071), it goes away once there are several years |
+| Without `--datetime`, items get `datetime: null` and a 1900 to 9999 range | Pass `--datetime <year>-01-01` per year (one `add` per year), or set `defaults.temporal` |
+| `add` writes the WKT into `proj:code` | Patch each item: `proj:code` to `null`, WKT to `proj:wkt2` (**per the STAC projection extension, not yet checked against the Portolan spec**). Look for a supported way first |
+| Metadata-only push from B (no COGs on B): root and intermediate files (`README.md`, `catalog.json`, `versions.json`, `AGENTS.md`) go up. `portolan status` shows the COG as "missing from disk", which is a warning, not a blocker | B can maintain the catalog and intermediate levels |
+| Collection-level files (`collection.json`, collection `README.md`, item JSON, `items.parquet`, thumbnails) are **not** pushed unless a new version is created ("0 version(s)") | Per `portolan-bootstrap`, a later edit to `metadata.yaml` needs `portolan add . --force` and then `portolan readme`. `--force` re-reads the COGs, so it must run where they are (A) |
+| READMEs are generated. A hand edit does not survive and is not pushed | Edit `.portolan/metadata.yaml` and run `portolan readme` |
+| Windows console crashes on a check-mark character | Set `PYTHONUTF8=1` (and `PYTHONIOENCODING=utf-8`) before any `portolan` command |
 
-**T2b. Run `portolan` on A for the push only.** If A can install `uv` and `portolan-cli`, B builds the catalog and sends the folder to A, and A runs `portolan push`. This is more work on A than T2a, so use it only if `add-external` doesn't fit.
+## Findings from the remaining skills and spec (2026-12-02)
+Read: `portolan-thumbnails`, `catalog-grader` (and `reference/rubric.md`), `reading-portolan`, and from `portolan-spec` (fetched from `main`, while the skills pin **v0.3.0**, so re-check any rule that matters against the tag): `core.md`, `formats.md`, `styling.md`, `incubating/geotiff-stats-headers.md`, `incubating/raster-styling.md`.
 
-**T2c. B pulls and syncs.** After A uploads, B can run `portolan pull` or `portolan clone` from the remote. The `portolan-cli` skill lists these. A pull conflict means someone pushed since the last pull. Use `portolan pull` first, and avoid `--force`.
+**Our COGs meet the raster requirements** (`formats.md` "Raster", "Optimized GeoTIFF conformance", "Raster statistics")
+- Square 512x512 tiles. Overviews halve each step down to 512x (coarsest level is 301x190 px, under one tile). Georeferencing is on the full-resolution IFD.
+- Embedded `STATISTICS_MINIMUM/MAXIMUM/MEAN/STDDEV` and `STATISTICS_VALID_PERCENT` (required with a nodata value) are in the `GDAL_METADATA` tag about 2 KB into the file, so inside the leading header block.
+- No `STATISTICS_APPROXIMATE` tag, so the stats present themselves as exact. Check this claim on the regional files too.
+- **Stats include the 254 flag.** Nodata is 255 only, so the embedded max is 254 and the mean (21.29) is skewed by 254-valued pixels. Anything that scales by min/max (the render extension) will stretch 0-254 instead of 0-100. We do not modify the official files, so record this in `known_issues` and set the display range explicitly (see Step 7).
 
-Open issue: if T2a doesn't work, `portolan push` may re-upload the COGs that A already sent, because it tracks uploads through `versions.json` checksums. Test one year before the full run. Fall back to T1 or T3.
+**Raster collections and layout** (`core.md` "Raster Collections")
+- A multi-scene collection MUST use one item per scene with the COG at item level, and scene COGs MUST NOT be collection-level assets. Our layout is correct. A single-COG collection is the exception, which explains `PTL-COL-001` in the one-year test.
+- A collection with 20 or more children SHOULD organize them into subcatalogs (PORTO-CORE-078). CONUS has 41 yearly items. The spec mentions grouping a raster collection's items by year, and `portolan-bootstrap` says to group by year or the publisher's topics, never an invented taxonomy. Decide whether to leave it flat (simplest, and `items.parquet` makes year lookup trivial) or group (see Open items).
 
-**Credentials on A (no `source-coop` install needed).** The `sourcecoop` skill gives two routes:
-- On B: `eval "$(source-coop creds --format env)"` prints temporary `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN`. Set those in A's shell, with `--endpoint-url https://data.source.coop` for aws or rclone. Do not use `PORTOLAN_PROFILE`.
-- If A has the `source-coop` CLI and no browser, use `source-coop login --port 8400` with an SSH port forward (`ssh -L 8400:127.0.0.1:8400 user@A`).
-- Use `aws s3 cp` or `aws s3 sync` with `--endpoint-url https://data.source.coop`. Then confirm from B with `aws s3 ls s3://rcr/usfs-tcc/ --profile source-coop --recursive`.
-- Credentials expire. A 403 or `AccessDenied` means rerun the credential step. The upload tools resume.
+**Visualization: the vector tooling does not apply** (`core.md` "Visualization", `incubating/raster-styling.md`)
+- A display-ready COG takes the "render from source" path and **needs no separate style file**. MapLibre style files and PMTiles are for vector data. Raster styling (continuous colormaps, legends) is still an open spec issue (#41).
+- So the "one shared canopy style" decision becomes: one shared rendering hint on every item (the STAC `render` extension: display range 0-100 and a canopy colormap), not a `style` asset. Whether the Portolan browser draws a COG at all is not covered by the skills, and `reading-portolan` says browser raster rendering is out of scope. Test it in the browser at QC.
+- Every geospatial collection MUST still have a **thumbnail generated from default styling**. `portolan add` made a baseline item thumbnail, but `PTL-VIZ-001` wants one on the collection. The `portolan-thumbnails` skill (chiitiler over PMTiles with a style asset) does not apply to rasters, so we draw our own from a COG overview with the canopy ramp. We must still pass its six-question visual gate (Gate 2) and view each image. `portolan add` leaves a registered thumbnail alone, and a file named `thumbnail.<ext>` or `preview.<ext>` is treated as user-chosen. After replacing a thumbnail, run `portolan check --fix` so `file:size` and `file:checksum` match (PORTO-CORE-030).
+- I have not yet looked at the baseline `2020.thumb.jpg` Portolan generated. Look at it before deciding how much to replace.
 
-### A-side procedure (T1 and T2)
-- On A, run only: `gdalinfo` or `rio cogeo validate` output to a file (if the tools exist there), and a file name and size list. A `sha256` manifest is optional (slow on large COGs); run it after the upload if wanted.
-- Never copy credentials or `rclone.conf` into git or email. Generate temporary keys on B right before the run, and delete them from A afterward. If keys expire mid-run, rerun with new keys. `rclone` skips files that already arrived.
-- Test one year first. B verifies it, then A sends the rest.
+**Classification and legend** (`formats.md` "Classified rasters")
+- TCC is a continuous raster (0-100) with two flag values (254, 255). Continuous rasters SHOULD NOT carry `classification:classes`, and the spec says a color table alone does not make a raster classified. Describe the flags in `AGENTS.md` and `known_issues`, and do not add a classes list unless we decide the flags justify one (open item).
 
-The mirror-path probe (below) applies only if we fall back to the Raster Gateway.
+**Temporal and CRS**
+- `datetime` is a SHOULD (`core.md` "Temporal Metadata"). Each item is a calendar year, so an interval (`start_datetime` 01-01, `end_datetime` 12-31) represents it better than a single `datetime` of 01-01. `add --datetime` takes one date. Test whether it accepts an interval, or patch the item JSON.
+- The spec has **no CRS or `proj:` requirement for rasters**. The `proj:code` field holding WKT is a CLI defect, not a spec question. My patch (WKT into `proj:wkt2`, `proj:code` null) is optional cleanup, so keep it small and consider filing an issue upstream (`portolan-bootstrap`: "fix upstream faults upstream").
+
+**Grading** (`catalog-grader`)
+- `collect_facts.py` needs `uv` (not installed on B) and a published root URL. It **runs SQL and Python from the catalog's own docs**, so run it on a disposable machine, not on A or B's main profile.
+- Without a source repository checkout (`--repo`), the grade cannot exceed **B**. For a bucket-based catalog, plan which local folder counts as the repo and keep it.
+- An invented claim caps the grade at C (two cap it at D). Derived numbers must come from a query we ran, and a hand-written count, size or "as of" date is flagged `drift-prone` even when correct. So avoid "41 years" and sizes in prose, and give the query instead.
+- Grade areas that matter here: A needs `AGENTS.md` with CRS and its implications, quirks and recipes, README with creator, vintage and known limitations, a thumbnail passing the six questions, and several data-driven styles for collections with attributes (a TCC raster has none).
+
+**Reading and recipes** (`reading-portolan`)
+- Raster recipes should select the year from `items.parquet` (role `collection-mirror`), then open the item's COG href with `rasterio` or `rioxarray` and read windows. Show how to mask 254 and 255, and use the embedded stats via `src.tags(1)`. Run every recipe against the published URLs before it goes in `AGENTS.md`.
+
+**Safety rule for A**
+- `portolan check --fix` **converts non-cloud-native rasters to COG in place**. A must never run it on the data folder. The kit runs `check` without `--fix`, and `--fix` only after B has reviewed a dry run, and never on the COGs.
+
+## Chosen path: A runs Portolan (T2b)
+A holds the files, so A runs `init`, `add` and `push`. Nothing is moved twice. B prepares everything that needs judgment and reviews each checkpoint.
+
+Alternatives considered:
+| Path | Verdict |
+|---|---|
+| T1. A sends COGs to B, B pushes | Works. One transfer A to B, one upload from B. Fallback if A cannot run Portolan |
+| T2a. A uploads with `aws s3`, B catalogs | Ruled out: `add-external` has no per-year items, and `push` re-sends the files anyway |
+| A uploads, B downloads about 140 GB and pushes | Works, but moves each file three times |
+| Hand-write `versions.json` and items so `push` skips A's uploads | Not recommended. Depends on undocumented internals and bypasses `check` |
+| T3. Stage in a bucket we control | Not needed |
+
+**Prerequisites on A:** Python and `uv`, then `uv tool install "portolan-cli[aws]"` (the `aws` extra lets Portolan refresh credentials during a transfer), the `source-coop` CLI (0.3.0 or later), and outbound access to `data.source.coop`. Set `PYTHONUTF8=1`.
+
+**Credentials on A** (pick one; decide before handoff)
+- *Profile route (preferred for a multi-hour push).* `~/.aws/config` has `[profile source-coop]` with `credential_process = source-coop creds` and `endpoint_url = https://data.source.coop`. Run `source-coop login` once on A (browser, or `source-coop login --port 8400` with an SSH port forward), then `portolan push --profile source-coop`. Credentials refresh during long transfers. (`sourcecoop` skill, "The AWS profile".)
+- *Env-var route.* B generates `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and `AWS_SESSION_TOKEN` just before the run and sends them over a private channel (never email or git). Keys expire, and a 403 or `AccessDenied` means rerun with new keys. Push resumes. Keys exist only in A's terminal window.
+- Never copy credentials or `rclone.conf` into git. Use a `.env` (gitignored) with `PORTOLAN_REMOTE=s3://rcr/usfs-tcc/` and `PORTOLAN_S3_ENDPOINT=https://data.source.coop` (the CLI refuses these keys in `config.yaml`).
+
+### The kit B builds for A (`a-kit/`)
+Everything is scripted for a weak-LLM operator on A (Windows PowerShell). A makes no decisions, never edits JSON, and never runs `portolan` by hand.
+- `publish.ps1 -Stage <name>`. Each stage prints exactly `PASS <stage>` or `FAIL <stage>: <reason>` plus one line to paste back to B. Every stage is safe to rerun.
+- Prefilled `.portolan/metadata.yaml` (contact, license CC0-1.0, providers, `source_url`, attribution, `processing_notes`, `known_issues`) and `config.yaml`, in place **before** the first `add` (otherwise `add --force` is needed to apply them).
+- Real `AGENTS.md` content for the catalog, `v2025-6/` and each region collection (stubs are never overwritten by the CLI, and an unedited stub is a published defect).
+- The shared canopy style (one ramp for all regions) and the thumbnail approach (see `portolan-thumbnails`). Decide whether these need the full COGs, and if so run them on A.
+- A fixer script for the per-item `proj:wkt2` patch and a year-table checker.
+
+| Stage | Runs on | What it does | Checkpoint (B approves) |
+|---|---|---|---|
+| `check-tools` | A | `portolan --version` (0.9.0), `source-coop --version` (0.3.0+), outbound access, creds | Pasted output |
+| `layout` | A | Build `catalog\v2025-6\<region>\<year>\<year>.tif` from the network share (`robocopy` of the `.tif` files only, since a hardlink cannot cross a share; check A's free disk first, about 150 GB for CONUS alone). Parse the year from the file name. Stop on a missing, duplicate or unparseable year, or an extra file. Print the year table | B reviews the year table |
+| `add-one` | A | `init`, then `add` for 2020 with `--datetime 2020-01-01`, run the fixer, `check` | B reviews |
+| `push-one` | A | `push --dry-run`, then real `push` for 2020 | B verifies the public URL, `rashid check --live`, `check --live` |
+| `add-all` | A | One `add` per remaining year with that year's datetime, `--stac-geoparquet`, then the fixer, `readme`, `check` | B spot-checks several years |
+| `push-all` | A | `push --dry-run`, then `push --verbose` (resumable). Rerun after any 403 | B verifies sizes and COG validity over public URLs |
+| `regions` | A | Same stages for each of HI, SE Alaska and PRVI | B checks each region's CRS, years, values |
+
+Metadata changes after the first push:
+- Root and intermediate files: B edits and pushes (tested).
+- Collection-level files: the kit gets a `push-meta` stage. B sends the edited `metadata.yaml` and docs, A runs `add . --force`, `readme`, then `push`. COGs whose hashes match are skipped. Front-load all collection-level metadata into the kit to make this rare.
 
 ## Steps (mapped to skill checkpoints)
-1. **Setup tools.** Install `uv`, then `portolan-cli`, `source-coop` (0.3.0+), `rashid`, GDAL; install the Portolan Claude Code plugin. Verify with `--version`. Thumbnails need Node 24.12+ (present). On Windows run the push from Git Bash or WSL (POSIX `eval` credential export).
-2. **Research checkpoint.** Per `portolan-bootstrap`: read portal pages, data dictionary, methods docs, producer/program, licensing terms. Tag every claim attested / cited / derived. Producer = USDA Forest Service; host = Red Castle Resources (a mirror, so `via` link, `source_url`, `updated` are required). Log undecodable values in `known_issues`.
-3. **Size the data and choose a transfer path.** On A, list file names and sizes, and confirm A's outbound access. Then pick T1, T2 or T3 (see "Data access"). Validate the COGs (`rio cogeo validate` or `gdalinfo`) for tiling, overviews, compression, consistent CRS and nodata, and no `.aux.xml` or `.ovr` sidecars. Only if the Raster Gateway is the source: run the mirror-path probe, ` `portolan-skills/skills/portolan-bootstrap/scripts/probe-upstream.sh` on representative assets (Range, CORS, size); `gdalinfo /vsicurl/...` for tiling, overviews, `LAYOUT=COG`. Present size/time/cost before downloading.
-4. **Layout.** One collection at `v2025-6/conus/` (exact collection path and whether Portolan accepts the nested path: see Open items) with one item directory per year (`<year>/<year>.json` + `<year>.tif`) and `items.parquet` via `--stac-geoparquet`. Keep native CRS in the COGs.
-5. **Acquire + convert.** Move the COGs from A to a gitignored staging dir on B (T1), or follow T2 or T3. A scripted download applies only to the Raster Gateway fallback. Convert to COG only if validation fails; `portolan scan --suggest-collections`, `portolan check --fix --dry-run`, then `--fix`. Helper scripts live in `scripts/` and are logged in the collection `AGENTS.md`.
-6. **Init + metadata.** `portolan init --title "TCC v2025-6" --auto --license CC0-1.0`; `portolan metadata init`; fill `contact`, `license`, `providers`, `source_url`, `attribution`, `processing_notes`, `known_issues`; `portolan add . --stac-geoparquet`; `portolan readme`.
-7. **Docs.** Replace all `AGENTS.md` stubs with real content: CRS, value meanings (0-100, 254, 255), recipes that were actually run (GDAL/rasterio/DuckDB). Markdown-link every URL; human-facing links use `source.coop`.
-8. **Styles (checkpoint).** Raster canopy ramp; check what the browser can render and note legend limits; get approval before generating anything.
-9. **Thumbnails + QC.** `portolan-thumbnails`; open the catalog in the Portolan browser; verify bbox, default style, links.
-10. **Validate.** `portolan metadata validate`, `portolan check`, `catalog-grader` on the local catalog.
-11. **Auth + dry-run push (checkpoint).** `source-coop login`; `.env` (gitignored) with `PORTOLAN_REMOTE=s3://rcr/usfs-tcc/` and `PORTOLAN_S3_ENDPOINT=https://data.source.coop`; export creds with `eval "$(source-coop creds --format env)"`; `portolan push --dry-run`; get explicit approval.
-12. **Push + verify.** `portolan push --verbose`; `rashid check --live --live-base-url https://data.source.coop/rcr/usfs-tcc/ .`; open `https://browser.portolan-sdi.org/#/external/data.source.coop/rcr/usfs-tcc/catalog.json`; re-run `catalog-grader` on the published URL; run documented queries via `reading-portolan`.
-13. **Register + maintain.** Optional `register-catalog`. Add a refresh runbook (re-acquire, `portolan add . --force`, `portolan readme`, push). Upload the logo to the org page manually.
+Step numbers follow `portolan-bootstrap`, `sourcecoop` and the checkpoint table. Items marked B run on B, A in the kit.
+
+1. **Setup (B, done).** `portolan` 0.9.0, `source-coop`, `rashid`, `aws`, `rio` are installed. Set `PYTHONUTF8=1`. On Windows, run credentialed commands from Git Bash (POSIX `eval`).
+2. **Research checkpoint (B).** Per `portolan-bootstrap`: read the portal pages, data dictionary, methods docs, producer and licensing terms (Raster Gateway: https://data.fs.usda.gov/geodata/rastergateway/treecanopycover/). Tag every claim attested, cited or derived, and put the source URL in `processing_notes`. Confirm the v2025-6 versus v2023-5 wording. Producer = USDA Forest Service. Host = Red Castle Resources, so this is a **mirror**: `via` link, `source_url` and `updated` are required (PORTO-CORE-053, -057). **License, title and contact are always user-confirmed** (see Open items). Present the findings and ask "proceed with this set?" before building the kit.
+3. **Mirror-path assessment (B, done for the COGs we host).** Probes on the uploaded 2020 file pass (see Test results). We host full copies, so no upstream probe is needed. `probe-upstream.sh` only applies if the Raster Gateway becomes the source.
+4. **Layout (kit).** One collection per region at `v2025-6/<region>/` with one item directory per year (`<year>/<year>.json` + `<year>.tif`) and `items.parquet` via `--stac-geoparquet` (PORTO-CORE-071, PORTO-FMT-040 to -042). Region ids to confirm. Keep native CRS in the COGs.
+5. **Metadata (B, before `add`).** `portolan metadata init`, then fill `contact`, `license`, `providers` (producer first, then host last), `source_url`, `attribution`, `processing_notes`, `known_issues`. Validate with `portolan metadata validate`. Do this before `add` so it applies. Later edits need `add . --force` then `portolan readme`.
+6. **Docs (B).** Replace every `AGENTS.md` stub: CRS (WGS84 Albers, not EPSG:5070) and what it costs a consumer, value meanings (0-100, 254, 255, nodata = 255, 254 is not masked), and recipes that were actually run (GDAL, rasterio, DuckDB). Every URL is a markdown link, and human-facing links use `source.coop`. Every query must be run against the published data (`reading-portolan`).
+7. **Rendering plan (checkpoint, B).** Rasters take the "render from source" path, so there is no MapLibre `style` asset (see "Findings from the remaining skills and spec"). Propose one shared canopy rendering for all regions as STAC `render` extension fields on each item: display range 0-100 (not the embedded 0-254), a green-ramp colormap, and 254 and 255 transparent. Check the distribution of values per region first. Check what the Portolan browser actually draws for a COG, and note legend limits. Present and get approval before generating anything.
+8. **Thumbnails and QC (B).** The `portolan-thumbnails` tooling is vector-only, so generate each collection thumbnail from a COG overview with the canopy ramp (script in `scripts/`, logged in `AGENTS.md`). Look at every image and pass the six-question Gate 2 (data present, data is the subject, 3:2 landscape, complete, legible at about 350x230, distinct from siblings). Run `portolan check --fix` only on the catalog (never the data) so `file:size` and `file:checksum` match. Open each collection in the data browser. Check the bbox is tight and every link resolves.
+9. **Validate (B, then A).** `portolan metadata validate`, `portolan check`, and `catalog-grader` on the local catalog. Expect the single-year `PTL-COL-001` to be gone once there are several years.
+10. **Quality-control checkpoint, then publish checkpoint (B approves).** Present file count, total size, destination, grades and accumulated warnings. Ask before pushing, as `portolan-bootstrap` and `sourcecoop` require.
+11. **Push (A, kit stages `push-one` then `push-all`).** `portolan push --dry-run`, approval, then `portolan push --verbose`. The 2020 test comes first.
+12. **Verify (B).** `rashid check --live --live-base-url https://data.source.coop/rcr/usfs-tcc/ .` (standalone rashid 0.4.0) and `portolan check --live --url https://data.source.coop/rcr/usfs-tcc/`. Open https://browser.portolan-sdi.org/#/external/data.source.coop/rcr/usfs-tcc/catalog.json. Run `catalog-grader` on the published URL. Run the documented queries with `reading-portolan`. Confirm `aws s3 ls s3://rcr/usfs-tcc/ --recursive` matches A's file list (sizes and names). `rio cogeo validate` should pass on public URLs, with no download.
+13. **Register and maintain.** Optional `register-catalog`. Add a refresh runbook: re-acquire, `portolan add . --force`, `portolan readme`, push. Upload the logo to the org page manually.
+
+## Test remote: clean up before handoff
+Before A's first push, wipe the test content in `s3://rcr/usfs-tcc/` so A starts clean (decision made 2026-12-02). That includes the test catalog files (the root README currently shows a placeholder maintainer), `v2025-6/`, and `.portolan/push-backup/`. Deleting needs explicit confirmation at that time. B's local `catalog/` and `staging/nocog/` are gitignored scratch.
 
 ## Risks
-- Credentials expire; re-run the `eval` line on 403. Do not set `PORTOLAN_PROFILE`.
-- Multi-scene rasters without item directories are a known defect; lay out items before `add`.
-- CONUS 30 m x 41 years is large; estimate before transferring and confirm storage and bandwidth on A and B.
-- Machine A may be locked down (no outbound access, no installs). Have T1 ready as the fallback.
-- Local COGs may differ from the official release (version, resampling). Compare against the service's value codes (0-100, 254, 255) and the v2025-6 label before publishing.
-- Checksums: verify uploads by file size from the listing, and ask A to rerun only for bad files. Use the sha256 manifest only if A made one.
-- License, title, and contact are always user-confirmed; do not state unverified claims.
+- Credentials expire. Profile route or rerun the `eval`. A 403 or `AccessDenied` means rerun. Push resumes.
+- Multi-scene rasters without item directories are a known defect. Lay out items before `add`.
+- CONUS 30 m x 41 years is about 140 GB, plus regions. Confirm A's disk, bandwidth, and that a push of about 3.4 GB per file finishes (observed about 20 MiB/s from B).
+- A is restricted and has a weak LLM. If A cannot install Portolan or reach `data.source.coop`, fall back to T1.
+- Collection-level metadata changes need the COGs (A). Front-load metadata to avoid this.
+- Local COGs may differ from the official release. Provenance is a maintainer statement. Still compare against the service's value codes and the v2025-6 label before writing version claims.
+- `push` copies each overwritten remote object to `.portolan/push-backup/`. Watch for storage growth and clean up with approval.
+- The `proj:wkt2` patch is unverified against the Portolan spec. If the spec or CLI has a supported route for a non-EPSG CRS, use that.
+- Skills drift: skills pin portolan-cli 0.9.0 (`portolan-skills/pins.toml`). Re-verify any flag with `--help` before relying on it.
+- License, title and contact are always user-confirmed. Do not state unverified claims.
 
 ## Verification
-- `portolan check` and `rashid check --live` clean; `catalog-grader` grades reported at the publish checkpoint.
+- `portolan check` (local), then `portolan check --live` and `rashid check --live` on the published URL, clean.
+- `catalog-grader` grades reported at the publish checkpoint and again on the published URL.
 - Catalog loads in the Portolan browser with visible data and thumbnails.
 - Every query in `AGENTS.md` runs against the published URLs.
-- `aws s3 ls s3://rcr/usfs-tcc/ --profile source-coop --recursive` matches the local file list.
-- Remote file names and sizes match `files.txt` from A. `rio cogeo validate` passes on the public URLs, with no download needed.
+- `aws s3 ls s3://rcr/usfs-tcc/ --recursive` matches A's file listing (names and sizes).
+- `rio cogeo validate` passes on the public URLs, with no download.
+- Each collection has one item per year and `items.parquet` has one row per item.
 
 ## Open items
-- **Catalog root.** `PORTOLAN_REMOTE` is set to the repo root `s3://rcr/usfs-tcc/`, with data at `v2025-6/conus/<year>/<year>.tif`. B decides whether the root should be `usfs-tcc/` or `usfs-tcc/v2025-6/`, and whether Portolan accepts a nested collection path. This decides where `catalog.json` lands. Settle it before `add-external`.
-- **Credentials scope.** Confirm `source-coop creds` keys can write to the `rcr` org's `usfs-tcc` repo.
+- **Regions (mostly settled 2026-12-02, from A's `regional-files.csv` and `regional-years.csv`).** Each of HI, SE Alaska and PRVI has 41 files for 1985-2025, with no gaps or duplicates, and the year list matches the file names. Source folders on the network share: `HAWAII`, `SEAK`, `PRUSVI` (next to `CONUS`), each under `nlcd_tcc\albers_wgs84\`. File names follow `nlcd_tcc_<area>_wgs84_v2025-6_<YYYY>0101_<YYYY>1231.tif` (`hawaii`, `seak`, `prusvi`, and `conus`). Region ids for the catalog, taken from A's `study_area` column: `conus`, `hi`, `seak`, `prvi`. **Still to confirm:** file sizes per region (A sent a size listing for CONUS only), that each regional file is a valid COG with embedded stats and the same Albers WGS84 CRS parameters (the folder name suggests so but nothing has read the files), and whether the regional nodata and flag values match CONUS.
+- **Files are on a network share, not on A's disk.** Every path is a UNC path on an internal file server (address and share name deliberately not recorded here). A hardlink cannot cross a network share, so the `layout` stage must copy (`robocopy`) onto A's local disk, or Portolan must run against a local copy. CONUS alone is about 149 GB of `.tif` (largest about 3.7 GB), plus the three regions. Check A's free disk space, and the copy speed over the network, before choosing. Another option is to run the kit on a machine with the share mounted and fast disk.
+- **Sidecar files.** The CONUS folder holds `.tif.aux.xml`, `.tif.html` and `.xml` next to each `.tif`. Upload and catalog only the `.tif`. The `.html` and `.xml` look like producer metadata. They could be linked as `metadata` role assets (`portolan-bootstrap`), so have B look at one before deciding. The kit must copy only `*.tif` and leave out the sidecars (no `.aux.xml`, which would break the embedded-stats rule if it were read instead of the tags).
+- **Do not commit `tcc-upload/`.** The CSVs contain an internal server address and share path. The folder is not in `.gitignore`.
+- **Credentials route on A.** Profile with `credential_process`, or env vars. Does A have a browser for `source-coop login`, or does it need an SSH port forward?
+- **`proj` handling (narrowed).** The spec has no raster CRS or `proj:` rule, so this is cosmetic. Decide whether to patch (`proj:wkt2`) or leave the CLI's `proj:code` WKT, and whether to file an upstream issue.
+- **Thumbnails.** Generate from a COG overview over the public URL (B, no full download needed) or locally (A)? Once decided, add the script to the kit or to `scripts/`. Look at the baseline `2020.thumb.jpg` first.
+- **Render hints.** Confirm the `render` extension fields Portolan and its browser honor (colormap, `rescale`, nodata), and whether the browser draws COGs at all.
+- **Item datetime.** Test `add --datetime` with an interval, else patch `start_datetime`/`end_datetime` to the calendar year and leave `datetime` null.
+- **Subcatalog grouping.** CONUS has 20 or more items, which the spec says SHOULD be grouped (PORTO-CORE-078). Leave flat, or group by year range?
+- **Flag values.** Decide whether the 254 and 255 flags justify a `classification:classes` list on a continuous raster (the spec says continuous rasters SHOULD NOT carry one), and whether to record the skewed embedded stats only in `known_issues`.
+- **Pinned spec version.** Skills describe spec v0.3.0 and portolan-cli 0.9.0. I read the spec's `main`. Re-check rules we depend on against the v0.3.0 tag.
+- **Catalog-grader inputs.** Where does the "source repo" checkout live for a bucket-based catalog, and which disposable machine runs `collect_facts.py`? `uv` is not installed on B.
+- **Skills still unread.** `register-catalog`, `automated-catalog-updates` and `report-catalog-issue` (only needed at the end or for upstream issues). `portolan-spec` `best-practices/documentation.md` was downloaded but not read in full.
+- **Maintainer contact.** Contact name and email, and the host `url` or `email` (PORTO-CORE-051), are user-confirmed before they go into a public repo.
+- **Version claims.** Provenance of A's files (official USFS v2025-6 versus self-generated) is a maintainer statement. Resolve the v2023-5 wording discrepancy first.
+- **`docs/COMPUTER_A.md`** still describes the old aws-upload runbook for CONUS only. It is superseded by the kit and needs rewriting once the plan is agreed.

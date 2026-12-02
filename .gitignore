@@ -2,3 +2,8 @@ portolan-skills/
 catalog/
 .env
 staging/
+
+# Run lists that contain internal file-server paths. Never commit.
+# The rest of tcc-upload/ is shared between computers A and B.
+tcc-upload/years.csv
+tcc-upload/regional-files.csv
