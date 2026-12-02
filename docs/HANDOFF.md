@@ -35,14 +35,13 @@ Publish the USFS NLCD Tree Canopy Cover v2025-6 (CONUS, Hawaii, SE Alaska, PRVI;
 - `tcc-upload/` is shared between A and B. `years.csv` and `regional-files.csv` are gitignored because they contain internal server paths. `files.txt` and `regional-years.csv` are committed and clean.
 
 ## Next steps, in order
-1. Settle the remaining open items in PLAN.md "Open items" with the user. The ones that block the kit: credentials route on A (profile with `credential_process` vs env vars), item datetime form (single date vs interval), subcatalog grouping for 41 items, whether the browser draws COGs, and A's free disk space and copy speed.
-2. Check the regional COGs. Ask for a size listing, and a public URL or a copy of one file per region. Confirm COG validity, palette, nodata and the CRS for SE Alaska and PRVI. A real Hawaii 2025 file is in `~/Downloads/nlcd_tcc_hawaii_2025_v2025-6_wgs84/` and validates as a COG.
-3. Research checkpoint (PLAN.md Step 2): present findings and get "proceed".
-4. Write `.portolan/metadata.yaml` (providers: USFS producer, host last; `source_url`; attribution; `processing_notes`; `known_issues`), `AGENTS.md` for the catalog, `v2025-6/` and each region, with recipes that you actually ran against the published URLs.
-5. Build the thumbnail script (palette render, 254/255 transparent) and look at every image against the six-question gate.
-6. Build `a-kit/` (`publish.ps1 -Stage ...`, see the stage table in PLAN.md). Test the stages on B first with the small Hawaii file. Rewrite `docs/COMPUTER_A.md` as the A runbook.
-7. Run `catalog-grader` on a disposable machine against the published URL. Needs `uv` and a source repo checkout, otherwise the grade caps at B.
-8. Get explicit approval at each checkpoint (publish, wipe).
+Done as of 2026-12-02 (commit `6bc29ca`, pushed): open items settled (credentials via `credential_process` profile, calendar-year interval datetime, flat 41-item regions with a documented exception, preflight stage), regional COGs and CRS checked, research checkpoint approved, contact and host details confirmed, drafts of `metadata.yaml` and every `AGENTS.md` (`a-kit/metadata`, `a-kit/agents`), palette thumbnail tool, the A kit and runbook, test remote wiped.
+
+1. **A runs the kit.** B relays. Order is in `docs/COMPUTER_A.md`: `check-tools`, `layout`, `add-one` (conus 2020), `push-dry`, then (only after B approves) `push -Approved`. Review each PASS/FAIL and PASTE line. A needs `a-kit\local.ps1` and the `source-coop` profile first.
+2. **After the 2020 test push:** B verifies the public URLs (`rashid check --live`, `portolan check --live`, `rio cogeo validate`), opens the catalog in the data browser (does it draw the COG, is the collection thumbnail shown, do the README and links render?), and re-runs the CONUS recipes in `a-kit/agents/conus.AGENTS.md`.
+3. **Then `add-all` and pushes per region** (conus, hi, seak, prvi). For hi, seak and prvi, run the recipes in their `AGENTS.md` drafts after publish and remove the "Not yet verified" notice. Fix wording if a recipe fails.
+4. **Open and unconfirmed:** the title and description wording in `a-kit/metadata` (user must approve), the item datetime patch reaching the remote on a real push, `catalog-grader` on a disposable machine (needs `uv` and a source checkout), whether to file upstream issues (non-EPSG CRS, `rm -f` hazard).
+5. **Approvals:** ask before any push, and before deleting anything on the remote.
 
 ## Working notes for B
 - Set `PYTHONUTF8=1` before any `portolan` command on Windows, or the console crashes on a check-mark character.
