@@ -1,0 +1,6 @@
+# Goes at v2025-6/.portolan/metadata.yaml. DRAFT: title and description need the maintainer's OK.
+title: "TCC v2025-6"
+description: >
+  Version 2025-6 of the USDA Forest Service NLCD Tree Canopy Cover product,
+  released in 2026. One collection per region: conus, hi, seak and prvi. Each
+  collection holds one item per year, 1985-2025.

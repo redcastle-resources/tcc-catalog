@@ -1,0 +1,7 @@
+# Goes at v2025-6/seak/.portolan/metadata.yaml. DRAFT: title and description need the maintainer's OK.
+title: "TCC v2025-6: Coastal Alaska (SEAK)"
+description: >
+  Annual NLCD Tree Canopy Cover for coastal (southeast) Alaska, region id seak, 1985-2025 (41 yearly items), 30 m resolution.
+known_issues: >
+  Pixel value 254 marks non-processing area and 255 is background (nodata). The embedded statistics include the 254 flag, so the embedded maximum is 254 and the mean is skewed. Do not scale by the embedded min and max; the canopy range is 0-100.
+  Projection: Albers equal-area on the WGS 84 datum, latitude of center 50, longitude of center -154, standard parallels 55 and 65. It is not EPSG:5070 and differs from every other region.

@@ -1,0 +1,7 @@
+# Goes at v2025-6/prvi/.portolan/metadata.yaml. DRAFT: title and description need the maintainer's OK.
+title: "TCC v2025-6: Puerto Rico and U.S. Virgin Islands (PRVI)"
+description: >
+  Annual NLCD Tree Canopy Cover for Puerto Rico and the U.S. Virgin Islands, 1985-2025 (41 yearly items), 30 m resolution. The producer calls this region PRUSVI.
+known_issues: >
+  Pixel value 254 marks non-processing area and 255 is background (nodata). The embedded statistics include the 254 flag, so the embedded maximum is 254 and the mean is skewed. Do not scale by the embedded min and max; the canopy range is 0-100.
+  Projection: Albers equal-area on the WGS 84 datum, latitude of center 23, longitude of center -96, standard parallels 29.5 and 45.5. It is not EPSG:5070. These are the same parameters as CONUS. Hawaii and coastal Alaska use different ones.

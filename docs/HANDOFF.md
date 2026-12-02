@@ -16,22 +16,22 @@ Publish the USFS NLCD Tree Canopy Cover v2025-6 (CONUS, Hawaii, SE Alaska, PRVI;
 - **Authoritative source:** the USFS Raster Gateway page https://data.fs.usda.gov/geodata/rastergateway/treecanopycover/index.php#currentdata is authoritative for data and metadata. Our copy is an **authorized copy**. Use it as `source_url` and the `via` link.
 - **Sidecars:** do not carry per-year `.xml`/`.html`/`.aux.xml`. Link the producer page once. Reading other years' and regions' sidecars is on hold.
 - **Rendering:** the COGs already have the producer's palette (white to green, 101-254 black, 255 transparent). Do not invent a ramp or a style file. Replace Portolan's dark grayscale baseline thumbnail with a palette render.
-- **Test remote:** wipe the test push in `s3://rcr/usfs-tcc/` before A's first push (approved in principle). **Deleting still needs explicit confirmation at that time.** It holds `v2025-6/conus/2020/...`, catalog files with a placeholder maintainer, and a 3.4 GB `.portolan/push-backup/` copy.
+- **Test remote:** wiped (done 2026-12-02). Any further delete on the remote still needs explicit confirmation.
 - **Contact/title/license text** are user-confirmed before they go in a public repo.
 
 ## What has been learned (details and evidence in PLAN.md "Test results" and "Findings")
 - `add-external` cannot make per-year items, and `push` re-sends anything A uploaded with `aws s3`. So A must upload through `portolan push`.
 - A metadata-only `push` from B works for root and intermediate files. **Collection-level files only go up with a new version**, which needs `add --force` where the COGs are (A). Put all collection-level metadata in the kit before A's first push.
 - `add` writes the WKT into `proj:code` and gives a 1900-9999 datetime range unless `--datetime` is passed. The spec has no raster CRS rule, so the `proj:wkt2` patch is optional cleanup.
-- The CRS is a WGS84-datum Albers, **different per region**, and not EPSG:5070.
+- The CRS is a WGS84-datum Albers, three parameter sets across four regions (CONUS and PRVI identical; HI and SEAK differ), and not EPSG:5070.
 - Embedded stats include the 254 flag (max 254), so min/max scaling is skewed. Document in `known_issues`.
 - `portolan check --fix` converts rasters in place. **Never run it on A's data folder.**
 - Region lists from A: 41 files each, 1985-2025, no gaps. The files are on a network share, so the layout stage must `robocopy` the `.tif` files only. Needs about 150 GB free for CONUS alone.
 
 ## Current state
-- Remote: the 2020 CONUS test push is live (valid COG, range and CORS work). It will be wiped.
+- Remote: `s3://rcr/usfs-tcc/` is empty. The 2020 CONUS test push was wiped on 2026-12-02 with the user's confirmation. The CONUS recipes in the AGENTS.md drafts must be re-run after the first real publish.
 - Local scratch (gitignored, safe to delete): `catalog/` (a local test catalog with 2020), `staging/nocog/`. Scratchpad files are session-specific and may be gone.
-- Repo: `docs/PLAN.md` is the plan. `docs/COMPUTER_A.md` is **stale** (old aws-upload runbook for CONUS). The A kit (`a-kit/`, `publish.ps1`) is **not built yet**.
+- Repo: `docs/PLAN.md` is the plan. The A kit (`a-kit/`, `publish.ps1`) is built and tested on B with a fake share (see PLAN.md "Kit status"). `docs/COMPUTER_A.md` is now the A runbook.
 - `tcc-upload/` is shared between A and B. `years.csv` and `regional-files.csv` are gitignored because they contain internal server paths. `files.txt` and `regional-years.csv` are committed and clean.
 
 ## Next steps, in order

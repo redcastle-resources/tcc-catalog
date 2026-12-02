@@ -7,3 +7,5 @@ staging/
 # The rest of tcc-upload/ is shared between computers A and B.
 tcc-upload/years.csv
 tcc-upload/regional-files.csv
+tcc-upload/regions-crs.csv
+a-kit/local.ps1

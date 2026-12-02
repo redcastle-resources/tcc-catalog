@@ -1,0 +1,4 @@
+# Copy this file to local.ps1 (same folder) and fill in the two lines.
+# local.ps1 is never committed.
+$LocalSource = '<folder that contains CONUS, HAWAII, SEAK and PRUSVI>'   # the ...\v2025-6 folder on the share
+$LocalWork   = 'C:\tcc-work'                                            # local disk with room for the copy
