@@ -64,7 +64,7 @@ Open issue: if T2a doesn't work, `portolan push` may re-upload the COGs that A a
 - Credentials expire. A 403 or `AccessDenied` means rerun the credential step. The upload tools resume.
 
 ### A-side procedure (T1 and T2)
-- On A, run only: `gdalinfo` or `rio cogeo validate` output to a file (if the tools exist there), `sha256` manifest, and a file name and size list.
+- On A, run only: `gdalinfo` or `rio cogeo validate` output to a file (if the tools exist there), and a file name and size list. A `sha256` manifest is optional (slow on large COGs); run it after the upload if wanted.
 - Never copy credentials or `rclone.conf` into git or email. Generate temporary keys on B right before the run, and delete them from A afterward. If keys expire mid-run, rerun with new keys. `rclone` skips files that already arrived.
 - Test one year first. B verifies it, then A sends the rest.
 
@@ -73,7 +73,7 @@ The mirror-path probe (below) applies only if we fall back to the Raster Gateway
 ## Steps (mapped to skill checkpoints)
 1. **Setup tools.** Install `uv`, then `portolan-cli`, `source-coop` (0.3.0+), `rashid`, GDAL; install the Portolan Claude Code plugin. Verify with `--version`. Thumbnails need Node 24.12+ (present). On Windows run the push from Git Bash or WSL (POSIX `eval` credential export).
 2. **Research checkpoint.** Per `portolan-bootstrap`: read portal pages, data dictionary, methods docs, producer/program, licensing terms. Tag every claim attested / cited / derived. Producer = USDA Forest Service; host = Red Castle Resources (a mirror, so `via` link, `source_url`, `updated` are required). Log undecodable values in `known_issues`.
-3. **Size the data and choose a transfer path.** On A, list file names and sizes, write a sha256 manifest, and confirm A's outbound access. Then pick T1, T2 or T3 (see "Data access"). Validate the COGs (`rio cogeo validate` or `gdalinfo`) for tiling, overviews, compression, consistent CRS and nodata, and no `.aux.xml` or `.ovr` sidecars. Only if the Raster Gateway is the source: run the mirror-path probe, ` `portolan-skills/skills/portolan-bootstrap/scripts/probe-upstream.sh` on representative assets (Range, CORS, size); `gdalinfo /vsicurl/...` for tiling, overviews, `LAYOUT=COG`. Present size/time/cost before downloading.
+3. **Size the data and choose a transfer path.** On A, list file names and sizes, and confirm A's outbound access. Then pick T1, T2 or T3 (see "Data access"). Validate the COGs (`rio cogeo validate` or `gdalinfo`) for tiling, overviews, compression, consistent CRS and nodata, and no `.aux.xml` or `.ovr` sidecars. Only if the Raster Gateway is the source: run the mirror-path probe, ` `portolan-skills/skills/portolan-bootstrap/scripts/probe-upstream.sh` on representative assets (Range, CORS, size); `gdalinfo /vsicurl/...` for tiling, overviews, `LAYOUT=COG`. Present size/time/cost before downloading.
 4. **Layout.** One collection at `v2025-6/conus/` (exact collection path and whether Portolan accepts the nested path: see Open items) with one item directory per year (`<year>/<year>.json` + `<year>.tif`) and `items.parquet` via `--stac-geoparquet`. Keep native CRS in the COGs.
 5. **Acquire + convert.** Move the COGs from A to a gitignored staging dir on B (T1), or follow T2 or T3. A scripted download applies only to the Raster Gateway fallback. Convert to COG only if validation fails; `portolan scan --suggest-collections`, `portolan check --fix --dry-run`, then `--fix`. Helper scripts live in `scripts/` and are logged in the collection `AGENTS.md`.
 6. **Init + metadata.** `portolan init --title "TCC v2025-6" --auto --license CC0-1.0`; `portolan metadata init`; fill `contact`, `license`, `providers`, `source_url`, `attribution`, `processing_notes`, `known_issues`; `portolan add . --stac-geoparquet`; `portolan readme`.
@@ -91,7 +91,7 @@ The mirror-path probe (below) applies only if we fall back to the Raster Gateway
 - CONUS 30 m x 41 years is large; estimate before transferring and confirm storage and bandwidth on A and B.
 - Machine A may be locked down (no outbound access, no installs). Have T1 ready as the fallback.
 - Local COGs may differ from the official release (version, resampling). Compare against the service's value codes (0-100, 254, 255) and the v2025-6 label before publishing.
-- Checksums: verify uploads with the sha256 manifest, and ask A to rerun only for bad files.
+- Checksums: verify uploads by file size from the listing, and ask A to rerun only for bad files. Use the sha256 manifest only if A made one.
 - License, title, and contact are always user-confirmed; do not state unverified claims.
 
 ## Verification
@@ -99,7 +99,7 @@ The mirror-path probe (below) applies only if we fall back to the Raster Gateway
 - Catalog loads in the Portolan browser with visible data and thumbnails.
 - Every query in `AGENTS.md` runs against the published URLs.
 - `aws s3 ls s3://rcr/usfs-tcc/ --profile source-coop --recursive` matches the local file list.
-- Remote file names and sizes match the manifest from A. `rio cogeo validate` passes on the public URLs, with no download needed.
+- Remote file names and sizes match `files.txt` from A. `rio cogeo validate` passes on the public URLs, with no download needed.
 
 ## Open items
 - **Catalog root.** `PORTOLAN_REMOTE` is set to the repo root `s3://rcr/usfs-tcc/`, with data at `v2025-6/conus/<year>/<year>.tif`. B decides whether the root should be `usfs-tcc/` or `usfs-tcc/v2025-6/`, and whether Portolan accepts a nested collection path. This decides where `catalog.json` lands. Settle it before `add-external`.

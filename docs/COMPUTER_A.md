@@ -64,15 +64,15 @@ aws --version
 
 If the count is not 41, stop and tell B what you found.
 
-## Step 3. Make a checksum manifest
+## Step 3. Checksum manifest (optional, skip for now)
 
-Run this in `tcc-upload`:
+Not needed for the upload. Uploads are verified by file size in Steps 5 and 7. Hashing reads every file once and is slow, so **skip this step and go to Step 4**. If B asks for hashes later, run it after the upload finishes (or on a few files only), in `tcc-upload`:
 
 - Git Bash / WSL / Linux: `sha256sum DATA_DIR/*.tif > manifest.txt`
 - Mac: `shasum -a 256 DATA_DIR/*.tif > manifest.txt`
 - PowerShell: `Get-FileHash -Algorithm SHA256 DATA_DIR\*.tif | Out-File manifest.txt`
 
-(Replace `DATA_DIR` with your folder. This reads every file once and can take a while.)
+(Replace `DATA_DIR` with your folder.)
 
 ## Step 4. Load the temporary keys
 
@@ -84,6 +84,7 @@ export AWS_ACCESS_KEY_ID="PASTE"
 export AWS_SECRET_ACCESS_KEY="PASTE"
 export AWS_SESSION_TOKEN="PASTE"
 export AWS_DEFAULT_REGION="us-east-1"
+export AWS_REQUEST_CHECKSUM_CALCULATION="when_required"
 ```
 
 PowerShell:
@@ -92,7 +93,10 @@ $env:AWS_ACCESS_KEY_ID="PASTE"
 $env:AWS_SECRET_ACCESS_KEY="PASTE"
 $env:AWS_SESSION_TOKEN="PASTE"
 $env:AWS_DEFAULT_REGION="us-east-1"
+$env:AWS_REQUEST_CHECKSUM_CALCULATION="when_required"
 ```
+
+`AWS_REQUEST_CHECKSUM_CALCULATION` stops the AWS CLI from hashing each file again during upload. It speeds up uploads and avoids `x-amz-checksum` errors on this endpoint.
 
 Do not save these in a file, script, git repo or email. They exist only in this terminal window. Closing the window removes them.
 
@@ -101,8 +105,6 @@ Check that they work:
 aws s3 ls s3://rcr/usfs-tcc/ --endpoint-url https://data.source.coop
 ```
 An empty result or a short list is fine. An error means stop and tell B the exact message.
-
-> If any upload fails with a message mentioning `checksum` or `x-amz-checksum`, set `AWS_REQUEST_CHECKSUM_CALCULATION=when_required` (same way as the variables above) and retry.
 
 ## Step 5. Upload ONE test year (2020)
 
@@ -162,7 +164,7 @@ If anything is missing or the size is off, re-upload that year (Step 6) and list
 ## Step 8. Clean up and hand back
 
 1. Delete the temporary keys: close the terminal window. If you saved them anywhere, delete that.
-2. Send B (private channel) these files from `tcc-upload`: `files.txt`, `years.csv`, `manifest.txt`, `remote-listing.txt`.
+2. Send B (private channel) these files from `tcc-upload`: `files.txt`, `years.csv`, `remote-listing.txt`, and `manifest.txt` only if you made one.
 3. Also send B anything unusual you noticed: odd file names, a count other than 41, extra files in `DATA_DIR`, errors you worked around.
 
 You are done. Everything after this happens on B.
@@ -178,5 +180,5 @@ You are done. Everything after this happens on B.
 5. Do not re-run `source-coop creds` for A once they report done. Keys expire on their own.
 
 Notes for B:
-- Hashes: S3 ETags will not match the sha256 in `manifest.txt`. Verify sizes from the listing, and spot-check with a download and `sha256sum` if needed.
+- Hashes: `manifest.txt` is optional and may not exist. S3 ETags will not match sha256 anyway. Verify sizes from the listing, and spot-check with a download and `sha256sum` if needed.
 - Provenance of A's files (official USFS v2025-6 vs self-generated) is still open. Do not write version claims in the catalog until it is settled.
